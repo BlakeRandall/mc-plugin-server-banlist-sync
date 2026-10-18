@@ -1,0 +1,188 @@
+name: Default Workflow
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "*"
+    tags:
+      - "*"
+  pull_request:
+    branches:
+      - "*"
+
+permissions:
+  contents: write
+
+jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-latest
+
+    # Real databases for the backend contract tests in sync-core. Each backend
+    # must pass the same suite; tests are skipped when a database is absent.
+    services:
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: minecraft
+          MARIADB_USER: sync
+          MARIADB_PASSWORD: sync_pw
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: sync
+          POSTGRES_PASSWORD: sync_pw
+          POSTGRES_DB: minecraft
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U sync -d minecraft"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+      mongodb:
+        image: mongo:8
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd="mongosh --quiet --eval 'db.runCommand({ping:1}).ok'"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    env:
+      SYNC_TEST_MARIADB_HOST: 127.0.0.1
+      SYNC_TEST_POSTGRESQL_HOST: 127.0.0.1
+      SYNC_TEST_MONGODB_URI: mongodb://127.0.0.1:27017
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set Up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Set Up Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Generate Gradle Wrapper
+        run: gradle wrapper
+
+      - name: Pre-Check
+        uses: pre-commit/action@v3.0.1
+
+      - name: Gradle Tests
+        run: ./gradlew --no-daemon test
+
+  release:
+    name: Create Release
+    if: github.ref_type == 'tag'
+    needs: checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          draft: false
+          prerelease: true
+
+  build:
+    name: Build JAR
+    needs:
+      - checks
+      - release
+    if: >-
+      always() &&
+      needs.checks.result == 'success' &&
+      (needs.release.result == 'success' || needs.release.result == 'skipped')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set Up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Set Up Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Generate Gradle Wrapper
+        run: gradle wrapper
+
+      - name: Build JAR
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            ./gradlew --no-daemon clean shadowJar -x test -PreleaseVersion="${GITHUB_REF_NAME#v}"
+          else
+            ./gradlew --no-daemon clean shadowJar -x test
+          fi
+
+      - name: Package JAR
+        id: package
+        shell: bash
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p dist
+
+          VERSION="${REF_NAME//\//-}"
+
+          # module directory -> jar base name
+          jars=()
+
+          for jar in ban-sync/build/libs/*.jar; do
+            [[ "$jar" == *-plain.jar ]] && continue
+            jars+=("$jar")
+          done
+
+          if [ ${#jars[@]} -ne 1 ]; then
+            echo "Expected exactly one dependency-inclusive JAR, found ${#jars[@]}:"
+            printf '%s\n' "${jars[@]}"
+            exit 1
+          fi
+
+          JAR_NAME="BanSync-${VERSION}.jar"
+          cp "${jars[0]}" "dist/${JAR_NAME}"
+          (cd dist && sha256sum "${JAR_NAME}" > "${JAR_NAME}.sha256")
+
+          ls -l dist
+
+      - name: Upload CI Artifact
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v7
+        with:
+          name: BanSync
+          path: dist/*.jar
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload Release Assets
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          fail_on_unmatched_files: true
+          files: |
+            dist/*.jar
+            dist/*.sha256

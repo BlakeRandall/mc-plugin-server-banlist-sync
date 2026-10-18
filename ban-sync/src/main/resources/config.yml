@@ -1,0 +1,79 @@
+# Which database holds the shared data.
+#
+#   h2          Embedded file database. No database server needed. Servers
+#               on the SAME machine can share it (see the h2 section).
+#   mongodb     MongoDB
+#   mariadb     MariaDB or MySQL (also accepted: mysql)
+#   postgresql  PostgreSQL (also accepted: postgres, pg)
+#
+# To share data between servers on DIFFERENT machines, use mongodb, mariadb
+# or postgresql. Every server sharing data must use the same database and the
+# same table/collection name. Only the section of the selected type is read.
+database-type: "h2"
+
+# Embedded H2 file database (default).
+h2:
+  # File path without extension; the database is stored as <file>.mv.db.
+  # Relative paths are inside this plugin's data folder. To share one
+  # database between several servers on the same machine, set the same
+  # ABSOLUTE path on all of them, e.g. "/srv/minecraft/shared/shared_bans".
+  file: "shared_bans"
+  table: "shared_bans"
+  username: "sa"
+  password: ""
+  # Lets several servers on this machine open the same file: the first one
+  # also starts a local listener that the others connect through.
+  auto-server: true
+  # Extra H2 connection settings, passed through unchanged. Example:
+  # properties:
+  #   CACHE_SIZE: 32768
+
+mongodb:
+  uri: "mongodb://bansync_user:CHANGE_ME@127.0.0.1:27017/?authSource=admin"
+  database: "minecraft"
+  collection: "shared_bans"
+  connect-timeout-ms: 5000
+  server-selection-timeout-ms: 5000
+  # Extra MongoDB URI options, passed through unchanged. Example:
+  # properties:
+  #   appName: "mc-plugin-server-sync"
+  #   tls: true
+
+# Used for both MariaDB and MySQL. The table is created automatically.
+mariadb:
+  host: "127.0.0.1"
+  port: 3306
+  database: "minecraft"
+  username: "bansync_user"
+  password: "CHANGE_ME"
+  table: "shared_bans"
+  connect-timeout-ms: 5000
+  socket-timeout-ms: 30000
+  # Extra JDBC driver properties, passed through unchanged. Example:
+  # properties:
+  #   sslMode: "verify-full"
+
+postgresql:
+  host: "127.0.0.1"
+  port: 5432
+  database: "minecraft"
+  username: "bansync_user"
+  password: "CHANGE_ME"
+  table: "shared_bans"
+  connect-timeout-ms: 5000
+  socket-timeout-ms: 30000
+  # Extra JDBC driver properties, passed through unchanged. Example:
+  # properties:
+  #   sslmode: "verify-full"
+
+server-id: ""
+sync-interval-seconds: 5
+
+# Rows/documents fetched or written per round trip.
+db-batch-size: 1000
+apply-batch-size: 200
+
+startup-mode: "merge"
+verbose-logging: true
+sync-player-bans: true
+sync-ip-bans: true
